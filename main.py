@@ -6,6 +6,7 @@ import logging
 import traceback
 import os
 import csv
+from datetime import datetime
 
 from openpyxl import load_workbook
 from docx import Document
@@ -817,66 +818,140 @@ def create_petition(record, case_number):
 
 
 # =========================================================
+# گزارش مدیریتی تولید دادخواست
+# =========================================================
+def create_generation_report(report_rows, run_stamp):
+    """
+    هر اجرا یک گزارش مستقل می‌سازد تا گزارش‌های قبلی دست‌نخورده بمانند.
+    وضعیت چاپ عمداً «در انتظار اتصال برنامه چاپ» است؛
+    این برنامه فقط تولید Word را انجام می‌دهد و صف چاپ را کنترل نمی‌کند.
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+
+    report_path = BASE_DIR / f"گزارش_تولید_دادخواست_{run_stamp}.xlsx"
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "گزارش تولید"
+
+    headers = [
+        "شماره دادخواست",
+        "ردیف اکسل",
+        "نام و نام خانوادگی",
+        "کد ملی",
+        "مبلغ",
+        "نام فایل Word",
+        "مسیر فایل Word",
+        "وضعیت تولید",
+        "وضعیت ارسال به صف چاپ",
+        "زمان شروع تولید",
+        "زمان پایان تولید",
+        "شرح خطا",
+    ]
+    sheet.append(headers)
+
+    for item in report_rows:
+        sheet.append([item.get(header, "") for header in headers])
+
+    header_fill = PatternFill("solid", fgColor="1F4E78")
+    for cell in sheet[1]:
+        cell.font = Font(name="Arial", bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for row in sheet.iter_rows(min_row=2):
+        for cell in row:
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+
+    widths = [16, 13, 28, 18, 20, 42, 65, 18, 28, 23, 23, 55]
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    sheet.row_dimensions[1].height = 34
+
+    workbook.save(report_path)
+    workbook.close()
+    return report_path
+
+
+# =========================================================
 # اجرای اصلی
 # =========================================================
 def main():
 
     print("=" * 68)
-
     print("تولید دادخواست شورای حل اختلاف")
-
     print(
         "قالب اصلی حفظ می‌شود؛ مشخصات خوانده و مبلغ جایگزین می‌شوند "
         "و شماره ردیف فقط در صفحه دوم نمایش داده خواهد شد."
     )
-
     print("=" * 68)
 
     if not TEMPLATE_FILE.exists():
-        raise FileNotFoundError(
-            f"قالب Word پیدا نشد:\n{TEMPLATE_FILE}"
-        )
+        raise FileNotFoundError(f"قالب Word پیدا نشد:\n{TEMPLATE_FILE}")
 
     if not EXCEL_FILE.exists():
-        raise FileNotFoundError(
-            f"فایل Excel پیدا نشد:\n{EXCEL_FILE}"
-        )
+        raise FileNotFoundError(f"فایل Excel پیدا نشد:\n{EXCEL_FILE}")
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
     records = read_excel_records()
 
-    print(
-        f"رکوردهای دارای داده که از اکسل خوانده شدند: {len(records)}"
-    )
+    print(f"رکوردهای دارای داده که از اکسل خوانده شدند: {len(records)}")
 
     if not records:
         print("هیچ رکوردی در فایل Excel وجود ندارد.")
         return
 
+    run_stamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
+    report_rows = []
     success_count = 0
     failures = []
 
-    # شماره‌گذاری متوالی رکوردهای خوانده‌شده از اکسل
+    # شماره‌ها مطابق ترتیب رکوردهای اکسل تخصیص داده می‌شوند.
     for case_number, record in enumerate(records, start=1):
+        started_at = datetime.now().astimezone().isoformat(timespec="seconds")
+        report_item = {
+            "شماره دادخواست": to_persian_digits(case_number),
+            "ردیف اکسل": record.get("excel_row", ""),
+            "نام و نام خانوادگی": record.get("full_name", ""),
+            "کد ملی": "",
+            "مبلغ": str(record.get("amount", "") or ""),
+            "نام فایل Word": "",
+            "مسیر فایل Word": "",
+            "وضعیت تولید": "ناموفق",
+            "وضعیت ارسال به صف چاپ": "غیرقابل ارسال - تولید ناموفق",
+            "زمان شروع تولید": started_at,
+            "زمان پایان تولید": "",
+            "شرح خطا": "",
+        }
 
         try:
-            output_path = create_petition(
-                record,
-                case_number
+            # ثبت کد ملی نرمال‌شده در گزارش، مستقل از موفقیت تولید
+            report_item["کد ملی"] = normalize_national_id(
+                record["national_id_raw"],
+                record.get("national_id_format")
             )
 
+            output_path = create_petition(record, case_number)
+
+            report_item["نام فایل Word"] = output_path.name
+            report_item["مسیر فایل Word"] = str(output_path)
+            report_item["وضعیت تولید"] = "موفق"
+            report_item["وضعیت ارسال به صف چاپ"] = "در انتظار اتصال برنامه چاپ"
             success_count += 1
 
             print(
                 f"موفق | شماره {to_persian_digits(case_number)} | "
-                f"ردیف اکسل {record['excel_row']} | "
-                f"{output_path.name}"
+                f"ردیف اکسل {record['excel_row']} | {output_path.name}"
             )
 
         except Exception as exc:
-
             message = str(exc)
+            report_item["شرح خطا"] = message
 
             failures.append({
                 "شماره ردیف": case_number,
@@ -897,7 +972,6 @@ def main():
                 record.get("amount"),
                 message
             )
-
             logging.debug(traceback.format_exc())
 
             print(
@@ -906,47 +980,43 @@ def main():
                 f"{record.get('full_name')} | {message}"
             )
 
-    # ذخیره گزارش خطاها
-    if failures:
-
-        with ERROR_CSV.open(
-            "w",
-            newline="",
-            encoding="utf-8-sig"
-        ) as f:
-
-            writer = csv.DictWriter(
-                f,
-                fieldnames=list(failures[0].keys())
+        finally:
+            report_item["زمان پایان تولید"] = (
+                datetime.now().astimezone().isoformat(timespec="seconds")
             )
+            report_rows.append(report_item)
 
+    # گزارش خطا با نام مستقل؛ گزارش اجرای قبلی جایگزین نمی‌شود.
+    error_csv_path = None
+    if failures:
+        error_csv_path = BASE_DIR / f"ردیف‌های_ناموفق_{run_stamp}.csv"
+        with error_csv_path.open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.DictWriter(f, fieldnames=list(failures[0].keys()))
             writer.writeheader()
             writer.writerows(failures)
 
+    report_path = create_generation_report(report_rows, run_stamp)
     failed_count = len(failures)
 
     print()
     print("=" * 68)
-
     print("پایان اجرا")
-
     print(f"رکوردهای خوانده‌شده: {len(records)}")
     print(f"فایل‌های موفق در این اجرا: {success_count}")
     print(f"رکوردهای ناموفق: {failed_count}")
-
+    print(f"گزارش مدیریتی اکسل: {report_path}")
     print(f"پوشه خروجی: {OUTPUT_DIR}")
     print(f"گزارش اجرا: {LOG_FILE}")
-
-    if failures:
-        print(f"فهرست ردیف‌های ناموفق: {ERROR_CSV}")
-
+    if error_csv_path:
+        print(f"فهرست ردیف‌های ناموفق: {error_csv_path}")
     print("=" * 68)
 
     logging.info(
-        "پایان اجرا | خوانده‌شده: %s | موفق: %s | ناموفق: %s",
+        "پایان اجرا | خوانده‌شده: %s | موفق: %s | ناموفق: %s | گزارش: %s",
         len(records),
         success_count,
-        failed_count
+        failed_count,
+        report_path
     )
 
 
