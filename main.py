@@ -6,6 +6,8 @@ import logging
 import traceback
 import os
 import csv
+import subprocess
+import tempfile
 
 from openpyxl import load_workbook
 from docx import Document
@@ -286,7 +288,7 @@ def add_page_two_conditional_field(paragraph, case_number):
 # =========================================================
 # درج شماره فقط در صفحه دوم
 # =========================================================
-def add_case_number_footer(doc, case_number):
+def # footer insertion removed; Word COM helper runs after generation:
     """
     شماره پرونده فقط در صفحه دوم نمایش داده می‌شود.
 
@@ -856,6 +858,7 @@ def main():
 
     success_count = 0
     failures = []
+    generated_files = []
 
     # شماره‌گذاری متوالی رکوردهای خوانده‌شده از اکسل
     for case_number, record in enumerate(records, start=1):
@@ -867,6 +870,7 @@ def main():
             )
 
             success_count += 1
+            generated_files.append((output_path, case_number))
 
             print(
                 f"موفق | شماره {to_persian_digits(case_number)} | "
@@ -905,6 +909,37 @@ def main():
                 f"ردیف اکسل {record.get('excel_row')} | "
                 f"{record.get('full_name')} | {message}"
             )
+
+    # درج شماره پرونده با Word COM؛ بدون دست‌کاری پابرگ یا جریان متن
+    if generated_files:
+        helper = Path(__file__).with_name("add_page2_number.ps1")
+        if not helper.exists():
+            raise FileNotFoundError(f"اسکریپت درج شماره پیدا نشد: {helper}")
+        manifest_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", newline="", encoding="utf-8-sig",
+                                             suffix=".csv", delete=False, dir=str(BASE_DIR)) as manifest:
+                writer = csv.writer(manifest)
+                writer.writerow(["FilePath", "CaseNumber"])
+                for file_path, number in generated_files:
+                    writer.writerow([str(file_path), to_persian_digits(number)])
+                manifest_path = Path(manifest.name)
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(helper), str(manifest_path)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace"
+            )
+            if result.stdout:
+                print(result.stdout)
+            if result.returncode != 0:
+                logging.error("درج شماره با Word COM ناموفق بود: %s", result.stderr)
+                raise RuntimeError(
+                    "درج شماره صفحه دوم کامل نشد. فایل‌ها را تا رفع خطا برای چاپ استفاده نکنید.\n"
+                    + (result.stderr or result.stdout or "خطای نامشخص PowerShell")
+                )
+        finally:
+            if manifest_path and manifest_path.exists():
+                manifest_path.unlink()
 
     # ذخیره گزارش خطاها
     if failures:
