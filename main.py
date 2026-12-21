@@ -288,79 +288,7 @@ def add_page_two_conditional_field(paragraph, case_number):
 # =========================================================
 # درج شماره فقط در صفحه دوم
 # =========================================================
-def # footer insertion removed; Word COM helper runs after generation:
-    """
-    شماره پرونده فقط در صفحه دوم نمایش داده می‌شود.
-
-    صفحه اول: بدون شماره
-    صفحه دوم: شماره فارسی پرونده
-    صفحه سوم به بعد: بدون شماره
-
-    محل درج: سمت راست پابرگ.
-    فاصله پابرگ و حاشیه‌های قالب تغییر نمی‌کنند.
-    """
-
-    processed_parts = set()
-
-    for section in doc.sections:
-
-        footers = (
-            section.footer,
-            section.first_page_footer,
-            section.even_page_footer,
-        )
-
-        for footer in footers:
-
-            part_id = str(footer.part.partname)
-
-            if part_id in processed_parts:
-                continue
-
-            processed_parts.add(part_id)
-
-            # ساخت پاراگراف جدید در انتهای پابرگ
-            paragraph = footer.add_paragraph()
-
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            paragraph.paragraph_format.space_before = Pt(0)
-            paragraph.paragraph_format.space_after = Pt(0)
-            paragraph.paragraph_format.line_spacing = 1
-
-            # راست‌به‌چپ
-            p_pr = paragraph._p.get_or_add_pPr()
-
-            bidi = p_pr.find(qn("w:bidi"))
-
-            if bidi is None:
-                bidi = OxmlElement("w:bidi")
-                p_pr.append(bidi)
-
-            bidi.set(qn("w:val"), "1")
-
-            # فیلد شرطی شماره صفحه دوم
-            add_page_two_conditional_field(
-                paragraph,
-                case_number
-            )
-
-            logging.info(
-                "فیلد شماره %s برای نمایش در صفحه دوم "
-                "در پابرگ %s درج شد.",
-                case_number,
-                part_id
-            )
-
-    # درخواست به‌روزرسانی فیلدها هنگام باز شدن در Word
-    settings = doc.settings._element
-
-    update_fields = settings.find(qn("w:updateFields"))
-
-    if update_fields is None:
-        update_fields = OxmlElement("w:updateFields")
-        settings.append(update_fields)
-
-    update_fields.set(qn("w:val"), "true")
+# درج شماره صفحه دوم پس از تولید، توسط اسکریپت Word COM انجام می‌شود.
 
 
 # =========================================================
@@ -770,9 +698,6 @@ def create_petition(record, case_number):
             "«تخصیص اعتبار خرید مبلغ ... طلبکار است» "
             "در پاراگراف‌های Word پیدا نشد."
         )
-
-    # درج شماره فقط در صفحه دوم
-    add_case_number_footer(doc, case_number)
 
     # تعیین مسیر خروجی
     output_path = unique_output_path(
